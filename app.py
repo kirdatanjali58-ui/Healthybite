@@ -398,22 +398,64 @@ def place_order(username, cart):
 # =====================================
 # CUSTOM CSS
 # =====================================
-
 st.markdown("""
 <style>
 
 .stApp {
-    background-color: #f5fff5;
+    background: #f4fff5;
 }
 
-h1, h2, h3 {
+.block-container {
+    padding: 1.5rem 2rem;
+    max-width: 1200px;
+}
+
+h1 {
+    color: #16803c;
+    font-size: 35px;
+}
+
+h2, h3 {
     color: #16803c;
 }
 
 .stButton button {
-    background-color: #16803c;
+    background: #16803c;
     color: white;
-    border-radius: 8px;
+    border-radius: 10px;
+    width: 100%;
+    border: none;
+    padding: 10px;
+}
+
+.stButton button:hover {
+    background: #0c5728;
+    color: white;
+}
+
+[data-testid="stMetric"] {
+    background: white;
+    padding: 15px;
+    border-radius: 12px;
+    border: 1px solid #d8ead8;
+}
+
+@media (max-width: 768px) {
+    .block-container {
+        padding: 1rem;
+    }
+
+    h1 {
+        font-size: 26px;
+    }
+
+    h2 {
+        font-size: 22px;
+    }
+
+    .stButton button {
+        width: 100%;
+    }
 }
 
 </style>
