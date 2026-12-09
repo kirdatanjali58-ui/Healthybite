@@ -1,18 +1,147 @@
 import streamlit as st
+import sqlite3
+import hashlib
+import secrets
+import os
+from datetime import datetime
 
+# =====================================
 # PAGE CONFIGURATION
+# =====================================
+
 st.set_page_config(
     page_title="HealthyBites",
     page_icon="🥗",
     layout="wide"
 )
 
-# SESSION STATE
-if "users" not in st.session_state:
-    st.session_state.users = {}
+DB_NAME = "healthybites.db"
 
-if "cart" not in st.session_state:
-    st.session_state.cart = []
+# =====================================
+# DATABASE CONNECTION
+# =====================================
+
+def get_connection():
+    return sqlite3.connect(DB_NAME)
+
+def create_tables():
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS users(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT UNIQUE,
+            email TEXT UNIQUE,
+            password_hash TEXT,
+            created_at TEXT
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS foods(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT,
+            category TEXT,
+            price REAL,
+            calories INTEGER,
+            description TEXT,
+            available INTEGER DEFAULT 1
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS orders(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT,
+            total REAL,
+            status TEXT,
+            order_date TEXT
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS order_items(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id INTEGER,
+            food_name TEXT,
+            quantity INTEGER,
+            price REAL
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS feedback(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            username TEXT,
+            rating INTEGER,
+            message TEXT,
+            created_at TEXT
+        )
+    """)
+
+    cursor.execute("""
+        CREATE TABLE IF NOT EXISTS contacts(
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT,
+            email TEXT,
+            message TEXT,
+            created_at TEXT
+        )
+    """)
+
+    conn.commit()
+
+    # Initial food data
+    cursor.execute("SELECT COUNT(*) FROM foods")
+
+    if cursor.fetchone()[0] == 0:
+
+        initial_foods = [
+            ("Vegetable Salad", "Diet Food", 80, 120,
+             "Fresh vegetable salad"),
+
+            ("Fruit Bowl", "Healthy Snacks", 100, 150,
+             "Fresh seasonal fruits"),
+
+            ("Oats Breakfast", "Breakfast", 70, 180,
+             "Healthy oats breakfast"),
+
+            ("Paneer Sandwich", "Fitness Food", 90, 220,
+             "Fresh paneer sandwich"),
+
+            ("Brown Rice", "Lunch", 110, 200,
+             "Healthy brown rice"),
+
+            ("Homemade Thali", "Homemade Food", 130, 350,
+             "Homemade healthy thali"),
+
+            ("Sprouts Salad", "Diet Food", 60, 100,
+             "Fresh sprouts salad"),
+
+            ("Fresh Juice", "Healthy Snacks", 50, 90,
+             "Fresh fruit juice")
+        ]
+
+        cursor.executemany("""
+            INSERT INTO foods(
+                name, category, price,
+                calories, description
+            )
+            VALUES(?,?,?,?,?)
+        """, initial_foods)
+
+        conn.commit()
+
+    conn.close()
+
+
+create_tables()
+
+# =====================================
+# SESSION STATE
+# =====================================
 
 if "logged_in" not in st.session_state:
     st.session_state.logged_in = False
@@ -20,57 +149,296 @@ if "logged_in" not in st.session_state:
 if "username" not in st.session_state:
     st.session_state.username = ""
 
-if "orders" not in st.session_state:
-    st.session_state.orders = []
+if "cart" not in st.session_state:
+    st.session_state.cart = {}
 
-# FOOD DATABASE
-foods = [
-    {"name": "Vegetable Salad", "price": 80,
-     "category": "Diet Food", "calories": 120},
-    {"name": "Fruit Bowl", "price": 100,
-     "category": "Healthy Snacks", "calories": 150},
-    {"name": "Oats Breakfast", "price": 70,
-     "category": "Breakfast", "calories": 180},
-    {"name": "Paneer Sandwich", "price": 90,
-     "category": "Fitness Food", "calories": 220},
-    {"name": "Brown Rice", "price": 110,
-     "category": "Lunch", "calories": 200},
-    {"name": "Homemade Thali", "price": 130,
-     "category": "Homemade Food", "calories": 350},
-    {"name": "Sprouts Salad", "price": 60,
-     "category": "Diet Food", "calories": 100},
-    {"name": "Fresh Juice", "price": 50,
-     "category": "Healthy Snacks", "calories": 90}
-]
+if "admin_logged_in" not in st.session_state:
+    st.session_state.admin_logged_in = False
 
+
+# =====================================
+# PASSWORD SECURITY
+# =====================================
+
+def hash_password(password, salt=None):
+
+    if salt is None:
+        salt = secrets.token_hex(16)
+
+    password_hash = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode(),
+        salt.encode(),
+        200000
+    )
+
+    return salt + "$" + password_hash.hex()
+
+
+def verify_password(password, stored):
+
+    try:
+        salt, original_hash = stored.split("$")
+
+        new_hash = hashlib.pbkdf2_hmac(
+            "sha256",
+            password.encode(),
+            salt.encode(),
+            200000
+        )
+
+        return secrets.compare_digest(
+            new_hash.hex(),
+            original_hash
+        )
+
+    except ValueError:
+        return False
+
+
+# =====================================
+# USER REGISTRATION
+# =====================================
+
+def register_user(username, email, password):
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    try:
+
+        cursor.execute("""
+            INSERT INTO users(
+                username,
+                email,
+                password_hash,
+                created_at
+            )
+            VALUES(?,?,?,?)
+        """, (
+            username,
+            email,
+            hash_password(password),
+            datetime.now().isoformat()
+        ))
+
+        conn.commit()
+        return True
+
+    except sqlite3.IntegrityError:
+        return False
+
+    finally:
+        conn.close()
+
+
+# =====================================
+# USER LOGIN
+# =====================================
+
+def login_user(username, password):
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    cursor.execute("""
+        SELECT password_hash
+        FROM users
+        WHERE username=?
+    """, (username,))
+
+    result = cursor.fetchone()
+
+    conn.close()
+
+    if result:
+        return verify_password(password, result[0])
+
+    return False
+
+
+# =====================================
+# FOOD FUNCTIONS
+# =====================================
+
+def get_foods():
+
+    conn = get_connection()
+
+    data = conn.execute("""
+        SELECT id, name, category,
+        price, calories, description
+        FROM foods
+        WHERE available=1
+        ORDER BY name
+    """).fetchall()
+
+    conn.close()
+
+    return data
+
+
+def add_food(name, category, price,
+             calories, description):
+
+    conn = get_connection()
+
+    conn.execute("""
+        INSERT INTO foods(
+            name, category, price,
+            calories, description
+        )
+        VALUES(?,?,?,?,?)
+    """, (
+        name,
+        category,
+        price,
+        calories,
+        description
+    ))
+
+    conn.commit()
+    conn.close()
+
+
+def update_food(food_id, name, category,
+                price, calories, description):
+
+    conn = get_connection()
+
+    conn.execute("""
+        UPDATE foods
+        SET name=?,
+            category=?,
+            price=?,
+            calories=?,
+            description=?
+        WHERE id=?
+    """, (
+        name,
+        category,
+        price,
+        calories,
+        description,
+        food_id
+    ))
+
+    conn.commit()
+    conn.close()
+
+
+def delete_food(food_id):
+
+    conn = get_connection()
+
+    conn.execute("""
+        UPDATE foods
+        SET available=0
+        WHERE id=?
+    """, (food_id,))
+
+    conn.commit()
+    conn.close()
+
+
+# =====================================
+# ORDER FUNCTIONS
+# =====================================
+
+def place_order(username, cart):
+
+    if not cart:
+        return False
+
+    conn = get_connection()
+    cursor = conn.cursor()
+
+    total = sum(
+        item["price"] * item["quantity"]
+        for item in cart.values()
+    )
+
+    cursor.execute("""
+        INSERT INTO orders(
+            username, total, status, order_date
+        )
+        VALUES(?,?,?,?)
+    """, (
+        username,
+        total,
+        "Order Placed",
+        datetime.now().isoformat()
+    ))
+
+    order_id = cursor.lastrowid
+
+    for item in cart.values():
+
+        cursor.execute("""
+            INSERT INTO order_items(
+                order_id,
+                food_name,
+                quantity,
+                price
+            )
+            VALUES(?,?,?,?)
+        """, (
+            order_id,
+            item["name"],
+            item["quantity"],
+            item["price"]
+        ))
+
+    conn.commit()
+    conn.close()
+
+    return True
+
+
+# =====================================
 # CUSTOM CSS
+# =====================================
+
 st.markdown("""
 <style>
-.main {
+
+.stApp {
     background-color: #f5fff5;
 }
-h1 {
+
+h1, h2, h3 {
     color: #16803c;
 }
-h2 {
-    color: #16803c;
-}
+
 .stButton button {
     background-color: #16803c;
     color: white;
     border-radius: 8px;
 }
+
 </style>
 """, unsafe_allow_html=True)
 
+
+# =====================================
 # HEADER
+# =====================================
+
 st.title("🥗 HealthyBites")
+
 st.subheader("Eat Healthy, Stay Healthy!")
-st.write("Your Online Healthy Food Ordering System")
+
+st.write(
+    "Online Healthy Food Ordering System"
+)
 
 st.markdown("---")
 
+
+# =====================================
 # SIDEBAR
+# =====================================
+
 st.sidebar.title("🥗 HealthyBites")
 
 pages = [
@@ -80,170 +448,281 @@ pages = [
     "Food Menu",
     "Shopping Cart",
     "My Orders",
+    "Feedback",
     "Admin Dashboard",
     "About Us",
     "Contact Us"
 ]
 
-page = st.sidebar.radio("Navigation", pages)
+page = st.sidebar.radio(
+    "Navigation",
+    pages
+)
 
+if st.session_state.logged_in:
+
+    st.sidebar.success(
+        "User: " + st.session_state.username
+    )
+
+    if st.sidebar.button("Logout"):
+
+        st.session_state.logged_in = False
+        st.session_state.username = ""
+        st.session_state.cart = {}
+
+        st.rerun()
+
+
+# =====================================
 # HOME PAGE
+# =====================================
+
 if page == "Home":
 
     st.header("Welcome to HealthyBites!")
 
-    st.write(
-        "Discover delicious and nutritious food "
-        "for a healthier lifestyle."
-    )
+    st.write("""
+    Discover delicious and nutritious food
+    for a healthier lifestyle.
+    """)
+
+    foods = get_foods()
+
+    conn = get_connection()
+
+    users_count = conn.execute(
+        "SELECT COUNT(*) FROM users"
+    ).fetchone()[0]
+
+    orders_count = conn.execute(
+        "SELECT COUNT(*) FROM orders"
+    ).fetchone()[0]
+
+    conn.close()
 
     col1, col2, col3 = st.columns(3)
 
-    with col1:
-        st.metric("Food Items", len(foods))
+    col1.metric("Food Items", len(foods))
 
-    with col2:
-        st.metric("Categories", 6)
+    col2.metric("Registered Users", users_count)
 
-    with col3:
-        st.metric("Healthy Choices", "100%")
+    col3.metric("Total Orders", orders_count)
 
     st.markdown("---")
 
-    st.subheader("Our Special Categories")
+    st.subheader("Our Categories")
 
     categories = [
-        "🥗 Diet Food",
-        "🍎 Healthy Snacks",
-        "💪 Fitness Food",
-        "🍱 Homemade Food",
-        "🥣 Breakfast",
-        "🍛 Lunch"
+        "Diet Food",
+        "Healthy Snacks",
+        "Fitness Food",
+        "Homemade Food",
+        "Breakfast",
+        "Lunch"
     ]
 
     cols = st.columns(3)
 
     for i, category in enumerate(categories):
-        with cols[i % 3]:
-            st.info(category)
 
-# REGISTRATION
+        with cols[i % 3]:
+            st.success(category)
+
+
+# =====================================
+# REGISTER PAGE
+# =====================================
+
 elif page == "Register":
 
     st.header("📝 Create Account")
 
-    username = st.text_input("Enter Username")
-    email = st.text_input("Enter Email")
+    username = st.text_input("Username")
+
+    email = st.text_input("Email")
+
     password = st.text_input(
-        "Enter Password", type="password"
+        "Password",
+        type="password"
     )
+
     confirm = st.text_input(
-        "Confirm Password", type="password"
+        "Confirm Password",
+        type="password"
     )
 
     if st.button("Register"):
 
         if not username or not email or not password:
+
             st.warning("Please fill all fields.")
 
+        elif len(password) < 8:
+
+            st.warning(
+                "Password must contain at least 8 characters."
+            )
+
         elif password != confirm:
+
             st.error("Passwords do not match.")
 
-        elif username in st.session_state.users:
-            st.error("Username already exists.")
+        elif register_user(username, email, password):
+
+            st.success(
+                "Registration Successful! Please Login."
+            )
 
         else:
-            st.session_state.users[username] = {
-                "email": email,
-                "password": password
-            }
 
-            st.success("Registration Successful!")
+            st.error(
+                "Username or Email already exists."
+            )
 
-# LOGIN
+
+# =====================================
+# LOGIN PAGE
+# =====================================
+
 elif page == "Login":
 
     st.header("🔐 User Login")
 
     username = st.text_input("Username")
+
     password = st.text_input(
-        "Password", type="password"
+        "Password",
+        type="password"
     )
 
     if st.button("Login"):
 
-        user = st.session_state.users.get(username)
-
-        if user and user["password"] == password:
+        if login_user(username, password):
 
             st.session_state.logged_in = True
+
             st.session_state.username = username
 
             st.success("Login Successful!")
 
+            st.rerun()
+
         else:
-            st.error("Invalid Username or Password.")
+
+            st.error(
+                "Invalid Username or Password."
+            )
 
     if st.session_state.logged_in:
+
         st.success(
-            f"Welcome {st.session_state.username}!"
+            "Welcome " + st.session_state.username
         )
 
-    if st.button("Logout"):
-        st.session_state.logged_in = False
-        st.session_state.username = ""
 
+# =====================================
 # FOOD MENU
+# =====================================
+
 elif page == "Food Menu":
 
     st.header("🍽️ Healthy Food Menu")
 
+    foods = get_foods()
+
     search = st.text_input("Search Food")
+
+    categories = [
+        "All",
+        "Diet Food",
+        "Healthy Snacks",
+        "Fitness Food",
+        "Breakfast",
+        "Lunch",
+        "Homemade Food"
+    ]
 
     category = st.selectbox(
         "Select Category",
-        [
-            "All",
-            "Diet Food",
-            "Healthy Snacks",
-            "Fitness Food",
-            "Breakfast",
-            "Lunch",
-            "Homemade Food"
-        ]
+        categories
     )
 
-    for index, food in enumerate(foods):
+    filtered_foods = []
 
-        if search.lower() not in food["name"].lower():
+    for food in foods:
+
+        if search.lower() not in food[1].lower():
             continue
 
-        if category != "All" and food["category"] != category:
+        if category != "All" and food[2] != category:
             continue
+
+        filtered_foods.append(food)
+
+    if not filtered_foods:
+
+        st.info("No food found.")
+
+    for food in filtered_foods:
+
+        food_id, name, category, price, calories, description = food
 
         with st.container(border=True):
 
-            st.subheader(food["name"])
+            st.subheader(name)
+
+            st.write(description)
 
             col1, col2, col3 = st.columns(3)
 
-            col1.write(f"Price: ₹{food['price']}")
-            col2.write(f"Calories: {food['calories']}")
-            col3.write(food["category"])
+            col1.write(f"Price: ₹{price}")
+
+            col2.write(f"Calories: {calories}")
+
+            col3.write(category)
+
+            quantity = st.number_input(
+                "Quantity",
+                min_value=1,
+                max_value=20,
+                value=1,
+                key=f"quantity_{food_id}"
+            )
 
             if st.button(
                 "Add to Cart",
-                key=f"food_{index}"
+                key=f"add_{food_id}"
             ):
-                st.session_state.cart.append(food)
+
+                if food_id in st.session_state.cart:
+
+                    st.session_state.cart[food_id][
+                        "quantity"
+                    ] += quantity
+
+                else:
+
+                    st.session_state.cart[food_id] = {
+                        "name": name,
+                        "price": price,
+                        "quantity": quantity
+                    }
+
                 st.success("Added to Cart!")
 
+
+# =====================================
 # SHOPPING CART
+# =====================================
+
 elif page == "Shopping Cart":
 
-    st.header("🛒 My Shopping Cart")
+    st.header("🛒 Shopping Cart")
 
-    if not st.session_state.cart:
+    cart = st.session_state.cart
+
+    if not cart:
 
         st.info("Your cart is empty.")
 
@@ -251,16 +730,31 @@ elif page == "Shopping Cart":
 
         total = 0
 
-        for i, item in enumerate(st.session_state.cart):
+        for food_id, item in list(cart.items()):
 
-            st.write(
-                f"{i+1}. {item['name']} - ₹{item['price']}"
+            col1, col2, col3 = st.columns(3)
+
+            col1.write(item["name"])
+
+            col2.write(
+                f"₹{item['price']} × {item['quantity']}"
             )
 
-            total += item["price"]
+            subtotal = (
+                item["price"] * item["quantity"]
+            )
 
-            if st.button("Remove", key=f"remove_{i}"):
-                st.session_state.cart.pop(i)
+            col3.write(f"₹{subtotal}")
+
+            total += subtotal
+
+            if st.button(
+                "Remove",
+                key=f"remove_{food_id}"
+            ):
+
+                del st.session_state.cart[food_id]
+
                 st.rerun()
 
         st.markdown("---")
@@ -270,116 +764,483 @@ elif page == "Shopping Cart":
         if st.button("Place Order"):
 
             if not st.session_state.logged_in:
-                st.warning("Please login before ordering.")
+
+                st.warning(
+                    "Please Login before ordering."
+                )
 
             else:
 
-                st.session_state.orders.append({
-                    "customer": st.session_state.username,
-                    "items": list(st.session_state.cart),
-                    "total": total,
-                    "status": "Order Placed"
-                })
+                if place_order(
+                    st.session_state.username,
+                    st.session_state.cart
+                ):
 
-                st.session_state.cart = []
+                    st.session_state.cart = {}
 
-                st.success("Order Placed Successfully!")
+                    st.success(
+                        "Order Placed Successfully!"
+                    )
 
+                    st.rerun()
+
+
+# =====================================
 # MY ORDERS
+# =====================================
+
 elif page == "My Orders":
 
     st.header("📦 My Orders")
 
     if not st.session_state.logged_in:
 
-        st.warning("Please login first.")
+        st.warning("Please Login First.")
 
     else:
 
-        my_orders = [
-            order for order in st.session_state.orders
-            if order["customer"] == st.session_state.username
-        ]
+        conn = get_connection()
 
-        if not my_orders:
-            st.info("No orders found.")
+        orders = conn.execute("""
+            SELECT id, total, status, order_date
+            FROM orders
+            WHERE username=?
+            ORDER BY id DESC
+        """, (
+            st.session_state.username,
+        )).fetchall()
 
-        for order in my_orders:
+        for order in orders:
 
-            st.write("Order Status:", order["status"])
-            st.write("Total:", f"₹{order['total']}")
+            st.subheader(
+                f"Order #{order[0]}"
+            )
 
-            for item in order["items"]:
-                st.write("-", item["name"])
+            st.write(f"Total: ₹{order[1]}")
+
+            st.write(f"Status: {order[2]}")
+
+            st.write(f"Date: {order[3]}")
+
+            items = conn.execute("""
+                SELECT food_name, quantity, price
+                FROM order_items
+                WHERE order_id=?
+            """, (order[0],)).fetchall()
+
+            for item in items:
+
+                st.write(
+                    f"{item[0]} × {item[1]} - ₹{item[2]}"
+                )
 
             st.markdown("---")
 
+        conn.close()
+
+        if not orders:
+            st.info("No orders found.")
+
+
+# =====================================
+# FEEDBACK
+# =====================================
+
+elif page == "Feedback":
+
+    st.header("⭐ Customer Feedback")
+
+    if not st.session_state.logged_in:
+
+        st.warning("Please Login First.")
+
+    else:
+
+        rating = st.slider(
+            "Rate Our Service",
+            1,
+            5,
+            5
+        )
+
+        message = st.text_area(
+            "Write Your Feedback"
+        )
+
+        if st.button("Submit Feedback"):
+
+            if message.strip():
+
+                conn = get_connection()
+
+                conn.execute("""
+                    INSERT INTO feedback(
+                        username,
+                        rating,
+                        message,
+                        created_at
+                    )
+                    VALUES(?,?,?,?)
+                """, (
+                    st.session_state.username,
+                    rating,
+                    message,
+                    datetime.now().isoformat()
+                ))
+
+                conn.commit()
+                conn.close()
+
+                st.success("Feedback Submitted!")
+
+            else:
+
+                st.warning("Please enter feedback.")
+
+
+# =====================================
 # ADMIN DASHBOARD
+# =====================================
+
 elif page == "Admin Dashboard":
 
     st.header("👨‍💻 Admin Dashboard")
 
-    st.info(
-        "Demo Dashboard. Secure administrator "
-        "authentication will be added in the next version."
-    )
+    try:
+        admin_password = st.secrets["ADMIN_PASSWORD"]
+    except Exception:
+        admin_password = os.environ.get("ADMIN_PASSWORD", "")
 
-    col1, col2 = st.columns(2)
+    if not st.session_state.admin_logged_in:
 
-    col1.metric("Total Food Items", len(foods))
-    col2.metric(
-        "Total Orders",
-        len(st.session_state.orders)
-    )
+        if not admin_password:
 
-    st.subheader("Order Management")
+            st.warning(
+                "Admin password is not configured. "
+                "Set ADMIN_PASSWORD in Streamlit Secrets."
+            )
 
-    for order in st.session_state.orders:
+        else:
 
-        st.write(
-            order["customer"],
-            "-",
-            f"₹{order['total']}",
-            "-",
-            order["status"]
+            entered = st.text_input(
+                "Admin Password",
+                type="password"
+            )
+
+            if st.button("Admin Login"):
+
+                if secrets.compare_digest(
+                    entered,
+                    admin_password
+                ):
+
+                    st.session_state.admin_logged_in = True
+
+                    st.success("Admin Login Successful!")
+
+                    st.rerun()
+
+                else:
+
+                    st.error("Incorrect Admin Password.")
+
+    else:
+
+        if st.button("Admin Logout"):
+
+            st.session_state.admin_logged_in = False
+
+            st.rerun()
+
+        conn = get_connection()
+
+        users_count = conn.execute(
+            "SELECT COUNT(*) FROM users"
+        ).fetchone()[0]
+
+        orders_count = conn.execute(
+            "SELECT COUNT(*) FROM orders"
+        ).fetchone()[0]
+
+        revenue = conn.execute(
+            "SELECT COALESCE(SUM(total),0) FROM orders"
+        ).fetchone()[0]
+
+        conn.close()
+
+        c1, c2, c3 = st.columns(3)
+
+        c1.metric("Users", users_count)
+
+        c2.metric("Orders", orders_count)
+
+        c3.metric("Revenue", f"₹{revenue}")
+
+        st.markdown("---")
+
+        st.subheader("Add New Food")
+
+        name = st.text_input("Food Name")
+
+        category = st.selectbox(
+            "Food Category",
+            [
+                "Diet Food",
+                "Healthy Snacks",
+                "Fitness Food",
+                "Homemade Food",
+                "Breakfast",
+                "Lunch"
+            ],
+            key="admin_category"
         )
 
+        price = st.number_input(
+            "Food Price",
+            min_value=1.0
+        )
+
+        calories = st.number_input(
+            "Calories",
+            min_value=0,
+            step=1
+        )
+
+        description = st.text_area(
+            "Food Description"
+        )
+
+        if st.button("Add Food"):
+
+            if name.strip():
+
+                add_food(
+                    name,
+                    category,
+                    price,
+                    calories,
+                    description
+                )
+
+                st.success("Food Added Successfully!")
+
+                st.rerun()
+
+            else:
+
+                st.warning("Enter Food Name.")
+
+        st.markdown("---")
+
+        st.subheader("Manage Food")
+
+        foods = get_foods()
+
+        if foods:
+
+            selected = st.selectbox(
+                "Select Food",
+                foods,
+                format_func=lambda x: x[1]
+            )
+
+            food_id, fname, fcat, fprice, fcal, fdesc = selected
+
+            new_name = st.text_input(
+                "Update Name",
+                value=fname
+            )
+
+            new_price = st.number_input(
+                "Update Price",
+                min_value=1.0,
+                value=float(fprice)
+            )
+
+            if st.button("Update Food"):
+
+                update_food(
+                    food_id,
+                    new_name,
+                    fcat,
+                    new_price,
+                    fcal,
+                    fdesc
+                )
+
+                st.success("Food Updated!")
+
+                st.rerun()
+
+            if st.button("Delete Food"):
+
+                delete_food(food_id)
+
+                st.success("Food Removed!")
+
+                st.rerun()
+
+        st.markdown("---")
+
+        st.subheader("Manage Orders")
+
+        conn = get_connection()
+
+        orders = conn.execute("""
+            SELECT id, username, total, status
+            FROM orders
+            ORDER BY id DESC
+        """).fetchall()
+
+        conn.close()
+
+        for order in orders:
+
+            st.write(
+                f"Order #{order[0]} | "
+                f"{order[1]} | ₹{order[2]} | "
+                f"{order[3]}"
+            )
+
+            new_status = st.selectbox(
+                "Update Status",
+                [
+                    "Order Placed",
+                    "Preparing",
+                    "Out for Delivery",
+                    "Delivered",
+                    "Cancelled"
+                ],
+                key=f"status_{order[0]}"
+            )
+
+            if st.button(
+                "Save Status",
+                key=f"save_{order[0]}"
+            ):
+
+                conn = get_connection()
+
+                conn.execute("""
+                    UPDATE orders
+                    SET status=?
+                    WHERE id=?
+                """, (
+                    new_status,
+                    order[0]
+                ))
+
+                conn.commit()
+                conn.close()
+
+                st.success("Order Status Updated!")
+
+                st.rerun()
+
+        st.markdown("---")
+
+        st.subheader("Customer Feedback")
+
+        conn = get_connection()
+
+        feedbacks = conn.execute("""
+            SELECT username, rating, message
+            FROM feedback
+            ORDER BY id DESC
+        """).fetchall()
+
+        conn.close()
+
+        for feedback in feedbacks:
+
+            st.write(
+                f"{feedback[0]} | "
+                f"Rating: {feedback[1]}/5"
+            )
+
+            st.write(feedback[2])
+
+            st.markdown("---")
+
+
+# =====================================
 # ABOUT US
+# =====================================
+
 elif page == "About Us":
 
     st.header("About HealthyBites")
 
     st.write("""
-    HealthyBites is an online healthy food
-    ordering system.
+    HealthyBites is an Online Healthy Food
+    Ordering System.
 
     Our mission is to make healthy food
     accessible and convenient.
 
     We provide homemade food, diet food,
     fitness food and healthy snacks.
+
+    Users can register, login, browse food,
+    add products to cart and place orders.
     """)
 
+
+# =====================================
 # CONTACT US
+# =====================================
+
 elif page == "Contact Us":
 
     st.header("📞 Contact Us")
 
     name = st.text_input("Your Name")
+
     email = st.text_input("Your Email")
+
     message = st.text_area("Your Message")
 
     if st.button("Send Message"):
 
         if name and email and message:
-            st.success("Thank you for your feedback!")
-        else:
-            st.warning("Please complete all fields.")
 
+            conn = get_connection()
+
+            conn.execute("""
+                INSERT INTO contacts(
+                    name, email, message, created_at
+                )
+                VALUES(?,?,?,?)
+            """, (
+                name,
+                email,
+                message,
+                datetime.now().isoformat()
+            ))
+
+            conn.commit()
+            conn.close()
+
+            st.success("Message Submitted!")
+
+        else:
+
+            st.warning("Please fill all fields.")
+
+
+# =====================================
 # FOOTER
+# =====================================
+
 st.markdown("---")
 
 st.markdown(
-    "<center>🥗 HealthyBites | Final Year Diploma Project</center>",
+    """
+    <center>
+    🥗 HealthyBites |
+    Final Year Diploma Project |
+    Eat Healthy, Stay Healthy!
+    </center>
+    """,
     unsafe_allow_html=True
 )
