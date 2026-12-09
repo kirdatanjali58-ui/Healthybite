@@ -666,28 +666,57 @@ elif page == "Login":
 # =====================================
 # FOOD MENU
 # =====================================
+# =====================================
+# FOOD MENU WITH IMAGES
+# =====================================
 
 elif page == "Food Menu":
 
     st.header("🍽️ Healthy Food Menu")
 
+    st.write("Choose Your Favourite Healthy Food!")
+
+    food_images = {
+        "Vegetable Salad":
+        "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=600",
+
+        "Fruit Bowl":
+        "https://images.unsplash.com/photo-1490474418585-ba9bad8fd0ea?w=600",
+
+        "Oats Breakfast":
+        "https://images.unsplash.com/photo-1517673132405-a56a62b18caf?w=600",
+
+        "Paneer Sandwich":
+        "https://images.unsplash.com/photo-1528735602780-2552fd46c7af?w=600",
+
+        "Brown Rice":
+        "https://images.unsplash.com/photo-1512058564366-18510be2db19?w=600",
+
+        "Homemade Thali":
+        "https://images.unsplash.com/photo-1546833999-b9f581a1996d?w=600",
+
+        "Sprouts Salad":
+        "https://images.unsplash.com/photo-1512621776951-a57141f2eefd?w=600",
+
+        "Fresh Juice":
+        "https://images.unsplash.com/photo-1600271886742-f049cd451bba?w=600"
+    }
+
     foods = get_foods()
 
-    search = st.text_input("Search Food")
-
-    categories = [
-        "All",
-        "Diet Food",
-        "Healthy Snacks",
-        "Fitness Food",
-        "Breakfast",
-        "Lunch",
-        "Homemade Food"
-    ]
+    search = st.text_input("🔍 Search Food")
 
     category = st.selectbox(
-        "Select Category",
-        categories
+        "Select Food Category",
+        [
+            "All",
+            "Diet Food",
+            "Healthy Snacks",
+            "Fitness Food",
+            "Breakfast",
+            "Lunch",
+            "Homemade Food"
+        ]
     )
 
     filtered_foods = []
@@ -704,28 +733,41 @@ elif page == "Food Menu":
 
     if not filtered_foods:
 
-        st.info("No food found.")
+        st.info("No Food Found!")
 
     for food in filtered_foods:
 
-        food_id, name, category, price, calories, description = food
+        food_id = food[0]
+        name = food[1]
+        category_name = food[2]
+        price = food[3]
+        calories = food[4]
+        description = food[5]
 
         with st.container(border=True):
 
-            st.subheader(name)
+            st.subheader("🥗 " + name)
+
+            image_url = food_images.get(name)
+
+            if image_url:
+                st.image(
+                    image_url,
+                    use_container_width=True
+                )
 
             st.write(description)
 
-            col1, col2, col3 = st.columns(3)
+            col1, col2 = st.columns(2)
 
-            col1.write(f"Price: ₹{price}")
+            col1.write(f"💰 Price: ₹{price}")
 
-            col2.write(f"Calories: {calories}")
+            col2.write(f"🔥 Calories: {calories}")
 
-            col3.write(category)
+            st.write("Category:", category_name)
 
             quantity = st.number_input(
-                "Quantity",
+                "Select Quantity",
                 min_value=1,
                 max_value=20,
                 value=1,
@@ -733,15 +775,15 @@ elif page == "Food Menu":
             )
 
             if st.button(
-                "Add to Cart",
+                "🛒 Add to Cart",
                 key=f"add_{food_id}"
             ):
 
                 if food_id in st.session_state.cart:
 
-                    st.session_state.cart[food_id][
-                        "quantity"
-                    ] += quantity
+                    st.session_state.cart[
+                        food_id
+                    ]["quantity"] += quantity
 
                 else:
 
@@ -751,7 +793,10 @@ elif page == "Food Menu":
                         "quantity": quantity
                     }
 
-                st.success("Added to Cart!")
+                st.success(
+                    name + " Added to Cart!"
+                )
+
 
 
 # =====================================
